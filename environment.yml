@@ -1,0 +1,26 @@
+name: seoul-peds-access
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - gdal=3.10.*
+  - geopandas
+  - pyogrio
+  - shapely
+  - pyproj
+  - pyarrow
+  - pandas
+  - numpy
+  - scipy
+  - scikit-learn
+  - matplotlib
+  - openpyxl
+  - libpysal
+  - esda
+  - jupyterlab
+  - pyyaml
+  - pdfplumber
+  - requests
+  - tabulate
+  - pillow
+  - pip

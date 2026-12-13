@@ -1,0 +1,322 @@
+# 공통 파라미터 — 모든 경로는 프로젝트 루트(8. Github 업로드) 기준 상대경로
+# 계획서(데이터 가공 분담 계획과 공통 규칙_ver2) 3절
+
+crs: "EPSG:5179"          # 모든 공간 산출물
+crs_web: "EPSG:4326"      # lon, lat 열
+
+# ------------------------------------------------------------ 산출물 점검 (code/check_outputs.py)
+# 기대 행 수: 파일명(경로 없이) → 행 수. 각 담당 README 7절 표의 행 수를 옮긴다. 다시 만들면 함께 고친다.
+# check_outputs.py 는 --rows 가 없으면 여기 값과 비교하고, 값이 없으면 '행 수 대조 안 함'을 FAIL 로 낸다.
+checks:
+  expected_rows:
+    supply_facilities_point_20261126_v3.gpkg: 3104
+    supply_facilities_point_20261203_v4.gpkg: 3104
+    supply_hours_long_20261126_v2.parquet: 604800
+    supply_facilities_point_20261203_v5.gpkg: 3104
+    supply_hours_long_20261203_v3.parquet: 604800
+    pharmacy_point_20261126_v2.gpkg: 5476
+    pharmacy_hours_long_20261126_v2.parquet: 1051392
+
+# ------------------------------------------------------------ A 공급
+supply:
+  ref_date: "20261123"    # 국립중앙의료원 API 조회일 = 산출물 파일명 기준일
+  # 현재 산출물 파일명. 기관 점 v3(전문과목 기준 peds_tier, extended = 응급실 + core), 기준일 20261126 = 심평원 전문과목 조회일.
+  # 운영표 v2: v3 의 er_tier 로 er 행이 바뀌어 새 버전(v1 → archive)
+  point_file: "supply_facilities_point_20261203_v5.gpkg"   # v5: 2026-11-16 hwpx 달빛 2곳 추가(policy_add). v3·v4 는 공유된 파일이라 processed 에 그대로 둠
+  hours_file: "supply_hours_long_20261203_v3.parquet"       # v3: 달빛·안심의원 = API ∪ 서울시 hwpx(2026-11-16) 운영시간. v2 는 공유본이라 그대로 둠
+  # 정책 목록 = 2026-10-08 지정 목록(pdf, 41곳) + 아래 추가. 2026-11-16 hwpx 특이사항 '달빛어린이병원'인데 10-08 목록에 없는 기관.
+  # 24시열린의원(양천 A1116912·송파 A1117613)과 주소·전화·좌표가 모두 달라 다른 기관으로 판정(2026-12-03)
+  policy_add:
+    - {hpid: "A1124744", policy_type: "달빛", name: "더건강한365의원", gu: "양천구", src: "hwpx 20261116 연번 35"}
+    - {hpid: "A1120493", policy_type: "달빛", name: "송파365의원", gu: "송파구", src: "hwpx 20261116 연번 79"}
+  # 운영표 합집합 대상 정책 유형(s06b). 안심병원·전문응급센터는 서울시 자료에 외래 시간이 없음('24시간' 응급)
+  policy_hours_union_types: ["달빛", "안심의원"]
+
+# Previous working-folder path removed
+  raw_copy: {}
+  # 코드가 읽는 입력 (data/raw 복사본만)
+  input:
+    nmc_tier: "data/interim/A/nmc_check/api_facilities_seoul_20261123_peds_tier.csv"
+    nmc_raw_dir: "data/raw/nmc_hospitals/2026-11-23/raw"
+    hira_dir: "data/raw/hira_facilities/2026-09"
+    hira_encoding: "cp949"
+    seoul_peds_system: "data/raw/seoul_policy/pediatric_system_2026-06/서울특별시 서울형 소아의료체계 구축 현황(20260617).csv"
+    seoul_night_hwp: "data/raw/seoul_policy/night_holiday/서울시 야간휴일 소아진료 의료기관 현황(20261008).hwp"
+    seoul_night_pdf: "data/raw/seoul_policy/night_holiday/서울시 야간휴일 소아진료 의료기관 현황(20261008).pdf"
+    seoul_night_hours: "data/raw/seoul_policy/night_holiday/참고.서울시 야간휴일 진료가능 병의원 현황(20261116).hwpx"   # 요일별 진료시간(정책 기관 운영표 합집합)
+    sgis_sigungu: "data/raw/sgis/2025Q2/sigungu/bnd_sigungu_00_2025_2Q.shp"
+    mois_pop: "data/raw/resident_population/2026-10/202610_202610_연령별인구현황_월간.csv"
+    mois_encoding: "cp949"
+
+  # 심평원 의료기관별상세정보서비스 Open API(공공데이터포털 15001699) — core 검증용 조회(공개 산출물에는 쓰지 않음)
+  hira_api:
+    base: "https://apis.data.go.kr/B551182/MadmDtlInfoService2.8"   # 15001699 페이지의 호출 주소
+    op_spcsbjt: "getSpcSbjtSdrInfo2.8"   # '전문과목별 전문의 수' — 문서에서 확인 못 한 후보 이름(시험 호출로 확인)
+    env_file: ".env"       # Repository-root credentials; never log or commit API keys.
+    env_name: "DATA_GO_KR_MOLIT_APT_RENT_KEY"    # 공공데이터포털 계정 공통 일반 인증키(Decoding)
+    raw_dir: "data/raw/hira_api_spcsbjt"
+    sleep_sec: 0.3
+    retries: 3
+
+  # ---------------------------------------------------------- 약국 (계약 ③, src/supply/run_pharmacy.py)
+  pharmacy:
+    raw_copy: {}
+    hira_pharmacy: "data/raw/hira_facilities/2026-09/2.약국정보서비스(2026.9.).csv"
+    night_list: "data/raw/seoul_policy/night_pharmacy/05. 서울시 공공심야약국 지정현황(밤 10시 ~ 새벽 1시).csv"   # UTF-8, 39곳
+    api_base: "https://apis.data.go.kr/B552657/ErmctInsttInfoInqireService"
+    api_op: "getParmacyListInfoInqire"
+    api_raw_dir: "data/raw/nmc_pharmacy_api"
+    num_rows: 1000
+    retry_sleep_sec: 10        # 일시 오류(99 등) 재시도 간격
+    attempts: 3
+    night_open: "2200"         # 공공심야약국 추가 운영 시작
+    night_close: "2500"        # 01:00(다음 날) — 2400 초과 표기로 자정 넘김 처리(s06_hours.interval)
+    ref_date: "20261126"       # API 조회일 = 산출물 파일명 기준일
+    point_file: "pharmacy_point_20261126_v2.gpkg"          # v2: API 에 없는 공공심야약국 3곳을 심평원에서 추가
+    hours_file: "pharmacy_hours_long_20261126_v2.parquet"
+
+  interim_dir: "data/interim/A"
+  processed_dir: "data/processed/supply"
+
+  # 운영표 판정 (계획서 3-6절)
+  hours:
+    min_open_minutes: 30        # hour=h 의 60분 중 이 값 이상 운영하면 open=1
+    h24_end_values: ["2359", "2400"]   # 시작 0000 + 이 종료값 = 24시간
+  er_assume_24h: true            # service=er 행은 모든 요일·시각 open=1 (source=er_assumption)
+
+# ------------------------------------------------------------ 분석 v0 (src/analysis/full_v1_2/run_access_v0.py)
+analysis:
+  ref_date: "20261130"
+  version: "v0.1"            # 제출본. v0 와 계산 방식 같음(정리·그림만 바뀜). v0 결과는 data/processed/analysis/archive/v0/
+  results_dir: "data/processed/analysis"
+  # E2SFCA: w = exp(-beta * t), t <= tau0.
+  # beta = ln2/10 = 0.0693147181 — 수업 기본값(reference.md 지표 ①). exp(-beta*10) = 0.5, 즉 10분 거리 기관의 기여도가
+  # 0분 거리의 절반이 되도록 정한 값. 20분 0.25, 30분 0.125. 민감도 분석에서 바꾼다.
+  beta: 0.0693147181
+  tau0_min: 30
+  per_children: 1000          # A 단위: 아동 1천 명당 기관 수
+  tmin_cap_min: 45            # 최근접 시간: 이 안에 없으면 NaN (od_drive 저장 상한)
+  # 공백 기준(차량, 연 core 외래까지 최단 시간): 기본 15분, 민감도 20분, 참고 10·30분.
+  # v0 비교에서 30분은 23시 전까지 공백이 거의 변하지 않고(134~1,372명), 10분은 낮에도 2,800명이라 15분을 기본으로 정함
+  gap_base_min: 15
+  gap_sens_min: 20
+  gap_ref_min: [10, 30]
+  gap_thresholds_min: [10, 15, 20, 30]   # 계산하는 기준 전체(= 기본·민감도·참고)
+  map_gap_threshold_min: 15              # 지도 공백 윤곽 = 기본 기준
+  # 지도 A_e2sfca 색 구간: 168 단면 전체(od_missing·평일 평균 행 제외, 1,386,504행)를 합친 분포에서 한 번 정함(v0 결과로 계산).
+  # A=0 은 따로, A>0 의 10분위 경계 9개(5분위로는 한 지도 격자 대부분이 한 구간에 몰려 10분위로 정함).
+  # p99.9 초과는 맨 위 구간에 포함. 모든 지도에 같은 구간을 쓴다. A 는 시간대 사이 차이(문 연 기관 수)가 지역 차이보다 커서
+  # 한 지도 안 대비는 작고, 대신 지도끼리 절대 수준을 비교할 수 있다.
+  map_A_zero_class: true
+  map_A_breaks: [0.0015, 0.002, 0.0027, 0.0071, 0.0203, 0.0638, 0.2295, 0.431, 0.5686]
+  map_A_p999: 0.8985
+  # 차량망에서 고립된 core(30분 권역 격자 100개 미만, 통합·v0 점검). 권역 격자를 지도에 '이상값(고립 기관 영향)'으로 표시
+  isolated_core_hpid: ["A1122926", "A1116364", "A1102817"]
+  er_threshold_min: 30
+  # 응급 basic 계층도 1차 진료와 같은 기준으로 커버리지·공백을 낸다(2026-11-30 v0.1 수정): covered_er_15·20·30
+  er_thresholds_min: [15, 20, 30]
+  link_walk_min: 10           # 진료→조제 기본
+  link_walk_sens_min: 30      # 민감도
+  # 시각 → od_drive time_band
+  hour_band: {night: [0, 5], day: [6, 17], evening: [18, 23]}
+  # 수요: 임시값(검토 때 만든 행안부 1세 단위 직접 배분). B 가 child_u18 을 주면 교체
+  demand_file: "data/interim/review/r4_grid_age_direct.parquet"
+  demand_col: "child_u18_direct"
+  demand_u6_col: "child_u6_direct"
+  demand_is_temporary: true
+  inputs:
+    grid: "data/processed/grid_250m_20261127_v1.gpkg"
+    facility: "data/processed/supply_facilities_point_20261126_v3.gpkg"
+    hours: "data/processed/supply_hours_long_20261126_v2.parquet"
+    pharmacy_hours: "data/processed/pharmacy_hours_long_20261126_v2.parquet"
+    od_dir: "data/processed/network-20261129T144803Z-1-001/PartC_link"
+    od_drive: "od_drive_20261128_v1_{band}.parquet"
+    od_walk_pharmacy_10: "od_walk_pharmacy_20261128_v1_10min.parquet"
+    od_walk_pharmacy_30: "od_walk_pharmacy_20261128_v1_30min.parquet"
+# 지표 v1(2026-12-03). analysis: 의 값을 그대로 쓰고 아래 항목만 바꾼다(run_access_v1.py). v0.1 은 analysis: 그대로 재현 가능.
+analysis_v1:
+  ref_date: "20261203"
+  version: "v1"
+  results_dir: "data/processed/analysis/v1"
+  # 수요: B 확정본(grid_population v2). child_u18 = 0~18세(행안부 202610 1세 단위, 서울 1,077,611), child_u6 = 0~5세(250,750)
+  demand_file: "data/processed/grid_population estimated_20261202_v2.parquet"
+  demand_col: "child_u18"
+  demand_u6_col: "child_u6"
+  demand_is_temporary: false
+  # 차량 OD: C v4 시간별(hour 0~23) snap250. 시각 h 단면은 h 파일을 쓴다(band 없음)
+  od_dir: "data/processed/network"
+  od_drive_hourly: "od_drive_grid_facility_hourly_20261130_v4_snap250_h{hour:02d}.parquet"
+  od_drive_hourly_sens: "od_drive_grid_facility_hourly_20261130_v4_snap354_h{hour:02d}.parquet"   # 민감도 ①(파일 미전달)
+  # 고립 core: OD 는 있으나 30분 권역 격자 1개(v4 점검). OD 자체가 없는 core 는 A1122926·A1116912(C 기관 누락 5곳 중)
+  isolated_core_hpid: ["A1116364", "A1102817"]
+  od_missing_core_hpid: ["A1122926", "A1116912"]
+  # 민감도 단면(평일 = 월~금 각각 계산 후 평균)
+  sens_sections: [["wd", 21], ["wd", 23], ["sun", 14], ["sun", 21]]
+  inputs:
+    facility: "data/processed/supply_facilities_point_20261203_v4.gpkg"
+    facility_sens_v3: "data/processed/supply_facilities_point_20261126_v3.gpkg"   # 민감도 ②: v3 core(정책 예외 확장 전)
+# 통합 실행(src/analysis/full_v1_2/run_all.py, 2026-12-03~). 입력 경로·버전은 이 블록 한 곳에서 관리한다.
+# 지표 파라미터(beta·tau0·기준 시간·지도 색 구간 등)는 analysis: 값을 쓰고, params: 에 적은 것만 덮어쓴다.
+# analysis_v1(run_access_v1.py)은 v1 재현용으로 그대로 둔다.
+analysis_run_v1_1:            # v1.1 설정 보관(실행 안 함). v1.1 재현은 이 블록을 analysis_run 으로 바꿔 실행
+  version: "v1.1"              # 정책 기관·운영시간 반영판(C 수정본 전)
+  ref_date: "20261203"
+  results_root: "data/processed/analysis"  # 결과 = data/processed/analysis/<version>/
+  note: "기관 점 v5 + 운영표 v3(정책 기관 API ∪ 서울시 운영시간) + 수요 B v2 child_u18 + 차량 OD C v4 snap250. C 수정본 전."
+  # No historical result snapshot is required in a fresh GitHub checkout.
+  prev: null
+  changelog:                   # analysis_<버전>.md 맨 위 변경 기록(위가 최신)
+    - "2026-12-03 민감도 정의 정정: 기존 '도보 20분'(진료→조제 연계 20분)은 '조제 연계 20분'으로 이름만 바꿈(값 그대로). 새 민감도 '이동 도보 15·20분'(격자→문 연 core 외래 도보, od_walk v1) 추가. 나머지 결과는 바뀌지 않음(--only sens,compare,report)."
+  params: {}                 # 예: {beta: 0.0693147181, tau0_min: 30}
+  inputs:
+    grid: "data/processed/grid_250m_20261127_v1.gpkg"
+    facility: "data/processed/supply_facilities_point_20261203_v5.gpkg"
+    hours: "data/processed/supply_hours_long_20261203_v3.parquet"
+    demand_file: "data/processed/grid_population estimated_20261202_v2.parquet"
+    demand_col: "child_u18"
+    demand_u6_col: "child_u6"
+    demand_expected: {child_u18: 1077611, child_u6: 250750}
+    demand_alt: null             # 대체값 비교 수요 {file, col} — 입력 없음
+    od_dir: "data/processed/network"
+    od_drive: {snap250: "od_drive_grid_facility_hourly_20261130_v4_snap250_h{hour:02d}.parquet",
+               snap354: "od_drive_grid_facility_hourly_20261130_v4_snap354_h{hour:02d}.parquet"}
+    od_drive_base: "snap250"
+    od_summary_json: "od_drive_hourly_summary_20261130_v4.json"   # 행 수 대조(있으면)
+    od_walk_pharmacy_10: "od_walk_pharmacy_20261128_v1_10min.parquet"
+    od_walk_pharmacy_30: "od_walk_pharmacy_20261128_v1_30min.parquet"
+    od_walk: "od_walk_20261128_v1.parquet"   # 격자→기관 도보(30분 이내 저장본, 시각 무관)
+    walk_speed_m_per_min: 80                 # C 보행 속도(4.8km/h). 누락 core 영향 상한(직선거리) 계산용
+    pharmacy_point: "data/processed/pharmacy_point_20261126_v2.gpkg"
+    pharmacy_hours: "data/processed/pharmacy_hours_long_20261126_v2.parquet"
+  sens_sections: [["wd", 21], ["wd", 23], ["sun", 14], ["sun", 21]]   # 평일 = 월~금 평균
+  sens:
+    beta_factors: [0.5, 2.0]
+    tau0_alt_min: 45
+    walk_link_alt_min: 20      # '조제 연계 20분': 진료→조제(문 연 core → 문 연 약국) 도보 기준
+    walk_access_min: [15, 20]  # '이동 도보': 격자→문 연 core 외래 도보 공백 기준(20 = 민감도, 15 = 차량 기본과 비교용)
+    holiday_hours: [14, 21, 23]
+  # ⑤ 시나리오(src/analysis/full_v1_2/run_scenario.py). 기본 입력 = 위 analysis_run(v1.1). 결과 data/processed/analysis/<version>/scenario/
+  scenario:
+    gap_min: 15
+    eval_sections: [["wd", 21], ["wd", 23], ["sun", 14], ["sun", 21]]   # 평일 = 월~금 평균
+    curve: {wd: [19, 23], sun: [9, 23]}                                 # 보조 곡선(시각 포함 범위)
+    exclude_candidates: ["A1116912", "A1122926", "A1116364", "A1102817"] # 차량 OD 없음·고립 core. C 수정 후 복귀
+    std_hours: {wd: [18, 24], sat: [9, 24], sun: [9, 24], hol: [9, 24]}  # 달빛 표준 운영시간 [시작, 끝) 시. 기존 운영시간과 합집합
+    s1: {rank_sections: [["wd", 21], ["wd", 23]], top_gu: 3, extend_close: [21, 23], extend_inclusive: true}
+        # extend_inclusive: true = '마감 21시 연장'을 21시 단면(21:00~21:59)까지 진료로 본다(평가 단면에 효과가 나도록). false = 20시 단면까지
+    s2: {rank_sections: [["wd", 23], ["sun", 21]], top_gu: 3}
+    s3: {top_n: 20, greedy_k: 5, reduce_if_sec_over: 1800}            # 단일 평가가 이 초를 넘으면 후보를 공백 격자 15분 안 기관으로 줄임
+    candidates_file: null        # S4 예약: 예측 모형 후보 hpid 목록(csv, hpid 열). 지금은 비움
+  isolated_max_grids: 10      # 21시 30분 권역 격자가 이보다 적은 core = 고립(지도 표시)
+  # 이전 버전 → 이번 버전 차이 분해(앞 단계에 누적 적용). base = 이전 버전 입력
+  decompose:
+    base: {facility: "data/interim/A/supply_facilities_point_20261203_v4.gpkg",
+           hours: "data/interim/A/supply_hours_long_20261126_v2.parquet"}
+    steps:
+      - {label: "기쁨병원 운영시간(서초)", hours_from_new: ["A1122033"]}
+      - {label: "새 달빛 2곳(송파365의원·더건강한365의원)", facility_from_new: ["A1120493", "A1124744"]}
+      - {label: "공휴일 2곳(플러스소아청소년과의원·연세성심의원)", hours_from_new: ["A1120457", "A1103671"]}
+
+# 접근성 지표 v1.2: B·C 1204 수정본(격자·수요 v2·차량 OD 강연결 성분 접속). 공급은 v1.1 과 같음(기관 점 v5 + 운영표 v3).
+#   python src/analysis/full_v1_2/run_all.py --demand-mode hourly        → data/processed/analysis/v1.2_hourly/
+#   python src/analysis/full_v1_2/run_all.py --demand-mode fixed_night   → data/processed/analysis/v1.2_fixed/
+analysis_run:
+  version: "v1.2"
+  ref_date: "20261204"
+  results_root: "data/processed/analysis"
+  demand_mode: "hourly"        # 'hourly' = 단면(day_type·요일·시각)별 수요 | 'fixed_night' = 00~05시 평균 분포 고정(총량 주민등록). --demand-mode 로 덮어씀
+  version_suffix: {hourly: "_hourly", fixed_night: "_fixed"}   # 결과 폴더 = <version><suffix>
+  fixed_night_hours: [0, 5]    # 고정 야간: 월~일 7개 요일 × 이 시각(포함)의 단순 평균(공휴일 제외)
+  note: "기관 점 v5 + 운영표 v3 + 수요 B 1204 v2(시간별) + 격자 B 1204 + 차량 OD C 1204(강연결 성분 접속, 24시간)."
+  # Prior-version comparison is optional and disabled for clean checkouts.
+  prev: null
+  changelog:
+    - "2026-12-04 v1.2 최종: 기본 수요 = hourly(v1.2_hourly 가 최종 분석 버전), fixed_night 는 민감도. 서비스 데이터 단계 export_service 추가(<결과>/service/)."
+    - "2026-12-04 v1.2: B·C 1204 수정본 반영. 수요를 단면별(hourly)로 받을 수 있게 엔진 수정, 고정 야간(fixed_night)과 두 방식 계산. od_missing(OD 없는 격자) 대신 snap_long(접속거리 250m 초과) 표시. 민감도: snap354 삭제(C 제외), '접속 250m 초과 제외'·'보정 전 수요(v1)' 추가, 대체값 수요 = demand_sensitivity_allage v2."
+  params: {}
+  inputs:
+    grid: "data/processed/demand/grid_250m_20261204_v1.gpkg"
+    gu_names_from_facility: true   # 격자에 gu_nm 이 없으면 기관 점의 gu_cd → gu_nm 로 붙임(둘 다 SGIS 5자리)
+    facility: "data/processed/supply/supply_facilities_point_20261203_v5.gpkg"
+    hours: "data/processed/supply/supply_hours_long_20261203_v3.parquet"
+    demand_file: "data/processed/demand/demand_grid_20261204_v2.parquet"
+    demand_v1_file: "data/processed/demand/demand_grid_20261204_v1.parquet"   # 보정 전(NaN 유지) 민감도
+    demand_col: "child_u18"
+    demand_u6_col: "child_u6"
+    demand_expected: {child_u18: 1077611, child_u6: 250750}   # 단면마다
+    demand_alt: {file: "data/processed/demand/demand_sensitivity_allage_20261204_v2.parquet",
+                 col: "child_u18_allage_sens"}                # 대체값(전체연령 생활인구 배분) 민감도
+    od_dir: "data/processed/network"
+    od_drive: {c1204: "od_drive_grid_facility_hourly_20261204_v1_h{hour:02d}.parquet"}
+    od_drive_base: "c1204"
+    od_summary_json: "od_drive_hourly_summary_20261204_v1.json"
+    grid_snap_file: "od_drive_grid_coverage_20261204_v1.csv"   # od_dir 안. snap_grid_m(격자 중심 → 연결 도로 정점, 30km/h 로 time_min 에 포함)
+    snap_long_m: 250                                           # 이보다 길면 snap_long(기본 포함, 민감도에서 제외)
+    od_walk_pharmacy_10: "od_walk_pharmacy_20261128_v1_10min.parquet"
+    od_walk_pharmacy_30: "od_walk_pharmacy_20261128_v1_30min.parquet"
+    od_walk: "od_walk_20261128_v1.parquet"
+    walk_speed_m_per_min: 80
+    pharmacy_point: "data/processed/supply/pharmacy_point_20261126_v2.gpkg"
+    pharmacy_hours: "data/processed/supply/pharmacy_hours_long_20261126_v2.parquet"
+    sgg_boundary: "data/raw/sgis/2025Q2/sigungu/bnd_sigungu_00_2025_2Q.shp"   # 서비스 gu.geojson(서울 25구, 읽기만)
+    gu_simplify_m: 20
+  # 안 1(2026-12-08): 서울 밖(경기·인천, C 30분 도달 범위) 기관을 공백 지표에만 더함. run_all.py --outside-supply
+  # E2SFCA A·조제 연계·시나리오는 서울 공급만(외곽 수요가 없어 경쟁 계산 불가). 결과 = results_root/<version>, v1.2 결과는 그대로
+  outside_supply:
+    version: "v1.3_outside"
+    ref_date: "20261208"
+    scope: "gap_only"                 # 메타 outside_supply_scope
+    facility: "data/processed/supply/supply_facilities_point_outside_20261208_v3.gpkg"
+    hours: "data/processed/supply/supply_hours_long_outside_20261208_v3.parquet"
+    od_request: "data/processed/network/od_request_outside_20261208_v3.csv"
+    # 2026-12-08: C 가 보낸 실제 위치·이름(요청서 문안 PartC_link_outside/…_outside_hourly_… 와 다름). 파일은 옮기거나 이름을 바꾸지 않는다
+    od_dir: "data/processed/network/outside_20261208"
+    od_drive: "od_drive_grid_facility_hourly_outside_20261208_v1_h{hour:02d}.parquet"
+    od_summary_json: "od_drive_hourly_summary_outside_20261208_v1.json"     # od_dir 안. 행 수 대조(od_rows_by_hour_within_45min)
+    od_grid_coverage: "od_drive_grid_coverage_outside_20261208_v1.csv"
+    od_facility_coverage: "od_drive_facility_coverage_outside_20261208_v1.csv"
+    snap_tol_m: 0.01                                                           # 격자 접속거리: 서울 OD 와 1cm 이내
+    core_rule: "peds_tier == core"                                             # 정책 후보(아이사랑365, 확인필요)는 정책으로 core 가 되지 않음. 자체 전문의 판정 core 면 포함
+    er_rule: "er_tier == basic"                                                # 서울 응급 지표와 같은 정의
+    compare: {version: "v1.2_hourly", tag: "20261204_v1.2_hourly"}
+    compare_boundary_dir: "data/processed/analysis/v1.2_boundary"
+    grid_dist: "data/interim/A/grid_dist_boundary_20261205_v1.parquet"
+    # 서울 시계까지 거리대. 2026-12-08 후속: 0~2 / 2~5 / 5km 이상 3구간(격자 최대 9.1km 라 5~10·10km 이상을 묶음)
+    bands: [[0, 2000, "0~2km"], [2000, 5000, "2~5km"], [5000, 1.0e+12, "5km 이상"]]
+    # 경계 구간(후속 5구간): 0~2km 격자 → grid_dist 의 nearest_neighbor(격자에서 가장 가까운 외곽 시군구) → 아래 구간.
+    # 지시 목록 시군구(고양·파주·김포 / 의정부·양주·남양주·구리 / 하남·성남·과천·광주 / 광명·안양·시흥·부천)를 구 단위까지 적음.
+    # 파주·시흥·광주는 nearest_neighbor 에 나오지 않음(서울과 맞닿지 않음) — 목록만 유지
+    segments:
+      경기 서북: ["경기 고양시 덕양구", "경기 고양시 일산동구", "경기 고양시 일산서구", "경기 파주시", "경기 김포시"]
+      경기 동북: ["경기 의정부시", "경기 양주시", "경기 남양주시", "경기 구리시"]
+      경기 동남: ["경기 하남시", "경기 성남시 수정구", "경기 성남시 중원구", "경기 성남시 분당구", "경기 과천시", "경기 광주시"]
+      경기 서남: ["경기 광명시", "경기 안양시 만안구", "경기 안양시 동안구", "경기 시흥시",
+                 "경기 부천시 오정구", "경기 부천시 소사구", "경기 부천시 원미구"]
+      인천: ["인천 계양구", "인천 서구", "인천 부평구"]
+    # 분석 기본 단면(지시서 5절 + 후속 화·일 22시). 평일은 화요일 하루(평균 아님)
+    base_sections: [["평일 저녁", "wd", "tue", 21], ["평일 22시", "wd", "tue", 22], ["평일 밤", "wd", "tue", 23], ["주말 저녁", "sat", "sat", 18],
+                    ["일요일 낮", "sun", "sun", 14], ["일요일 밤", "sun", "sun", 21], ["일요일 22시", "sun", "sun", 22],
+                    ["새벽", "wd", "tue", 3], ["이른 아침", "sun", "sun", 7]]
+    map_sections: [["wd", "tue", 21], ["wd", "tue", 23], ["sun", "sun", 21]]
+    er_extra_sections: [["wd", "wed", 23]]                                     # 일산병원 월·수·금 밤 응급 없음 → 화 23시와 비교
+  sens_sections: [["wd", 21], ["wd", 23], ["sun", 14], ["sun", 21]]
+  sens:
+    beta_factors: [0.5, 2.0]
+    tau0_alt_min: 45
+    walk_link_alt_min: 20
+    walk_access_min: [15, 20]
+    holiday_hours: [14, 21, 23]
+  scenario:
+    gap_min: 15
+    eval_sections: [["wd", 21], ["wd", 23], ["sun", 14], ["sun", 21]]
+    curve: {wd: [19, 23], sun: [9, 23]}
+    exclude_candidates: ["A1116912"]   # v1.2: C 수정으로 A1122926·A1116364·A1102817 후보 복귀
+    std_hours: {wd: [18, 24], sat: [9, 24], sun: [9, 24], hol: [9, 24]}
+    s1: {rank_sections: [["wd", 21], ["wd", 23]], top_gu: 3, extend_close: [21, 23], extend_inclusive: true}
+    s2: {rank_sections: [["wd", 23], ["sun", 21]], top_gu: 3}
+    s3: {top_n: 20, greedy_k: 5, reduce_if_sec_over: 1800}
+    candidates_file: null
+  isolated_max_grids: 10
+  # v1.1 → v1.2 원인별 분해(공급 같음): 0 v1.1 입력 → ① C OD 교체 → ② 격자·수요 교체(고정 야간) → ③ 시간별 수요
+  # Historical version decomposition depended on omitted old snapshots and is intentionally disabled.
+  decompose: null
